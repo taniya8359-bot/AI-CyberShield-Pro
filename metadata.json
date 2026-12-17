@@ -1,0 +1,6 @@
+{
+  "name": "AI CyberShield",
+  "description": "Defensive cybersecurity workbench featuring URL structural analysis, phishing detection, an AI security assistant powered by Gemini with deterministic rule-based fallback, and cloud deployment templates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
