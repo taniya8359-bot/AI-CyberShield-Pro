@@ -13,6 +13,17 @@ import {
   runDefensiveAssistant,
 } from './server/geminiService.ts';
 import { analyzePhishingDeterministic, analyzeUrlDeterministic } from './server/securityEngine.ts';
+import {
+  claimFirstRunAdminPasscode,
+  deleteRegisteredUser,
+  getAdminAuthStatus,
+  getRegisteredUsersCount,
+  issueAdminToken,
+  listRegisteredUsers,
+  registerUserCheckIn,
+  verifyAdminPasscode,
+  verifyAdminToken,
+} from './server/userRegistry.ts';
 
 dotenv.config();
 
@@ -55,6 +66,84 @@ export async function createApp() {
     res.json({
       cleared: true,
       quota: getQuotaStats(),
+    });
+  });
+
+  // Public aggregate registered user count (zero PII)
+  app.get('/api/users/stats', (_req, res) => {
+    res.json({
+      totalUsers: getRegisteredUsersCount(),
+    });
+  });
+
+  // First-visit user check-in registration
+  app.post('/api/users/checkin', async (req, res) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+      const role = typeof req.body?.role === 'string' ? req.body.role.trim() : '';
+
+      if (!name || name.length > 80) {
+        return res.status(400).json({ error: 'Please enter your name (1–80 characters).' });
+      }
+      if (email && (email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+        return res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+      }
+
+      const outcome = await registerUserCheckIn({ name, email, role });
+      return res.status(201).json(outcome);
+    } catch (err) {
+      console.error('User check-in error:', err);
+      return res.status(500).json({ error: 'Unable to save check-in.' });
+    }
+  });
+
+  // Admin authentication & user registry routes (protected by Bearer token)
+  app.get('/api/admin/status', (_req, res) => {
+    res.json(getAdminAuthStatus());
+  });
+
+  app.post('/api/admin/claim', (req, res) => {
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const result = claimFirstRunAdminPasscode(passcode);
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.status(201).json({ token: issueAdminToken() });
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    if (!passcode || !verifyAdminPasscode(passcode)) {
+      return res.status(401).json({ error: 'Invalid admin passcode.' });
+    }
+    return res.json({ token: issueAdminToken() });
+  });
+
+  app.get('/api/admin/users', (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const users = listRegisteredUsers();
+    return res.json({
+      totalUsers: users.length,
+      users,
+    });
+  });
+
+  app.delete('/api/admin/users/:id', (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!targetId) {
+      return res.status(400).json({ error: 'Missing user ID.' });
+    }
+    deleteRegisteredUser(targetId);
+    const users = listRegisteredUsers();
+    return res.json({
+      totalUsers: users.length,
+      users,
     });
   });
 

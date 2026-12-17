@@ -111,3 +111,21 @@ export interface ScanHistoryItem {
   timestamp: string;
   summary: string;
 }
+
+export interface UserCheckInProfile {
+  id: string;
+  name: string;
+  email?: string;
+  role?: string;
+  registeredAt: string;
+}
+
+export interface RegisteredUserRecord extends UserCheckInProfile {
+  webhookSynced?: boolean;
+}
+
+export interface AdminAuthStatus {
+  mode: 'env-configured' | 'claimed' | 'unclaimed';
+  webhookConfigured: boolean;
+}
+

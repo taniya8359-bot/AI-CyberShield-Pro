@@ -17,23 +17,28 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { AdminUsersPanel } from './components/AdminUsersPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { OverviewPanel } from './components/OverviewPanel';
 import { PhishingDetectorPanel } from './components/PhishingDetectorPanel';
 import { ReportsPanel } from './components/ReportsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { UrlAnalyzerPanel } from './components/UrlAnalyzerPanel';
+import { WelcomeCheckInModal } from './components/WelcomeCheckInModal';
 import type {
   AnalysisMode,
   PhishingAnalysisResult,
   QuotaStats,
   ScanHistoryItem,
   UrlAnalysisResult,
+  UserCheckInProfile,
 } from './types/security';
 
 type NavTab = 'overview' | 'url' | 'phishing' | 'email' | 'assistant' | 'reports' | 'settings';
+type ViewRoute = NavTab | 'admin';
 
 const HISTORY_STORAGE_KEY = 'ai_cybershield_scan_history_v1';
+const USER_PROFILE_STORAGE_KEY = 'ai_cybershield_user_profile_v1';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; Icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', shortLabel: 'Overview', Icon: LayoutDashboard },
@@ -48,16 +53,36 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; Icon: ty
 const MOBILE_PRIMARY_TABS: NavTab[] = ['overview', 'url', 'phishing', 'assistant', 'reports'];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [activeTab, setActiveTab] = useState<ViewRoute>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#admin' || new URLSearchParams(window.location.search).get('admin') === '1')
+    ) {
+      return 'admin';
+    }
+    return 'overview';
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mode, setMode] = useState<AnalysisMode>('auto');
   const [prefillUrl, setPrefillUrl] = useState<string>('');
   const [globalSearch, setGlobalSearch] = useState<string>('');
   const [quota, setQuota] = useState<QuotaStats | null>(null);
+  const [totalRegisteredUsers, setTotalRegisteredUsers] = useState<number | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
+  const [userProfile, setUserProfile] = useState<UserCheckInProfile | null>(() => {
+    try {
+      const saved = localStorage.getItem(USER_PROFILE_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as UserCheckInProfile) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const logoClickCountRef = useRef(0);
+  const logoClickTimerRef = useRef<number | null>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -97,10 +122,17 @@ export default function App() {
 
   const fetchHealth = useCallback(async () => {
     try {
-      const res = await fetch('/api/health');
-      if (res.ok) {
-        const data = await res.json();
+      const [healthRes, statsRes] = await Promise.all([
+        fetch('/api/health'),
+        fetch('/api/users/stats'),
+      ]);
+      if (healthRes.ok) {
+        const data = await healthRes.json();
         setQuota(data.quota);
+      }
+      if (statsRes.ok) {
+        const stats = await statsRes.json();
+        setTotalRegisteredUsers(Number(stats.totalUsers) || 0);
       }
     } catch {
       // Keep UI responsive if health endpoint is momentarily unreachable
@@ -110,6 +142,54 @@ export default function App() {
   useEffect(() => {
     void fetchHealth();
   }, [fetchHealth]);
+
+  // Keyboard shortcut Ctrl+Shift+A / Cmd+Shift+A or #admin hash opens hidden Admin Registry
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setActiveTab((prev) => (prev === 'admin' ? 'overview' : 'admin'));
+      }
+    }
+    function handleHashChange() {
+      if (window.location.hash === '#admin') {
+        setActiveTab('admin');
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, []);
+
+  function handleCheckInComplete(profile: UserCheckInProfile, totalUsers: number) {
+    setUserProfile(profile);
+    setTotalRegisteredUsers(totalUsers);
+    try {
+      localStorage.setItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  function handleLogoTrigger() {
+    setActiveTab('overview');
+    setMobileMenuOpen(false);
+    logoClickCountRef.current += 1;
+    if (logoClickTimerRef.current) {
+      window.clearTimeout(logoClickTimerRef.current);
+    }
+    if (logoClickCountRef.current >= 5) {
+      logoClickCountRef.current = 0;
+      setActiveTab('admin');
+      return;
+    }
+    logoClickTimerRef.current = window.setTimeout(() => {
+      logoClickCountRef.current = 0;
+    }, 1800);
+  }
 
   function handleUrlResult(result: UrlAnalysisResult, nextQuota: QuotaStats) {
     setQuota(nextQuota);
@@ -180,7 +260,10 @@ export default function App() {
     return list;
   }, [history, quota]);
 
-  const activeNavLabel = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Overview';
+  const activeNavLabel =
+    activeTab === 'admin'
+      ? 'Admin Registry'
+      : NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Overview';
 
   const renderSidebar = (collapsed: boolean, isMobile = false) => (
     <div className="flex flex-col h-full justify-between py-4 px-3">
@@ -189,10 +272,7 @@ export default function App() {
         <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between px-1'}`}>
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('overview');
-              setMobileMenuOpen(false);
-            }}
+            onClick={handleLogoTrigger}
             aria-label="AI CyberShield Overview"
             className="flex items-center gap-2.5 text-left cursor-pointer"
           >
@@ -458,15 +538,19 @@ export default function App() {
                 <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-[#8B5CF6]/25 text-[#A855F7]">
                   <User className="w-3.5 h-3.5" aria-hidden="true" />
                 </span>
-                <span className="hidden sm:inline font-medium">Analyst</span>
+                <span className="hidden sm:inline font-medium max-w-[120px] truncate">
+                  {userProfile?.name ?? 'Analyst'}
+                </span>
               </button>
 
               {profileOpen && (
                 <div className="absolute right-0 mt-2 w-60 cs-card p-3 space-y-2 z-40">
                   <div className="px-2 py-1 border-b border-[#8B5CF6]/15">
-                    <div className="text-xs font-semibold text-white">Security Analyst</div>
-                    <div className="text-[11px] text-[#A1A1B5]">
-                      Mode: {mode === 'auto' ? 'AI + Rules' : 'Rule-Only'}
+                    <div className="text-xs font-semibold text-white truncate">
+                      {userProfile?.name ?? 'Security Analyst'}
+                    </div>
+                    <div className="text-[11px] text-[#A1A1B5] truncate">
+                      {userProfile?.role || `Mode: ${mode === 'auto' ? 'AI + Rules' : 'Rule-Only'}`}
                     </div>
                   </div>
                   <button
@@ -489,6 +573,16 @@ export default function App() {
                   >
                     Settings & Cloud Blueprints
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('admin');
+                      setProfileOpen(false);
+                    }}
+                    className="w-full text-left px-2.5 py-2 text-xs text-[#71718A] hover:text-[#A855F7] hover:bg-[#151522] rounded-lg transition-colors border-t border-[#8B5CF6]/10 pt-2 cursor-pointer"
+                  >
+                    Owner Admin Registry
+                  </button>
                 </div>
               )}
             </div>
@@ -510,6 +604,8 @@ export default function App() {
             <OverviewPanel
               history={history}
               quota={quota}
+              totalRegisteredUsers={totalRegisteredUsers}
+              userName={userProfile?.name ?? null}
               searchFilter={globalSearch}
               onNavigate={(tab) => setActiveTab(tab)}
               onClearHistory={() => setHistory([])}
@@ -556,7 +652,19 @@ export default function App() {
               onClearHistory={() => setHistory([])}
             />
           )}
+
+          {activeTab === 'admin' && (
+            <AdminUsersPanel
+              onTotalUsersChange={setTotalRegisteredUsers}
+              onClose={() => setActiveTab('overview')}
+            />
+          )}
         </main>
+
+        {/* First-Run User Check-In Modal (shown when no profile saved in localStorage) */}
+        {!userProfile && activeTab !== 'admin' && (
+          <WelcomeCheckInModal onComplete={handleCheckInComplete} />
+        )}
 
         {/* Mobile Bottom Navigation */}
         <nav

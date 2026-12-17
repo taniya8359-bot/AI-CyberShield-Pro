@@ -19,6 +19,8 @@ import { getSeverityMeta, SeverityText } from './SeverityBadge';
 interface OverviewPanelProps {
   history: ScanHistoryItem[];
   quota: QuotaStats | null;
+  totalRegisteredUsers?: number | null;
+  userName?: string | null;
   searchFilter?: string;
   onNavigate: (tab: 'overview' | 'url' | 'phishing' | 'assistant' | 'reports' | 'settings') => void;
   onClearHistory: () => void;
@@ -36,6 +38,8 @@ const SEVERITY_BUCKETS: Array<{ key: RiskSeverity; label: string }> = [
 export function OverviewPanel({
   history,
   quota,
+  totalRegisteredUsers = null,
+  userName = null,
   searchFilter = '',
   onNavigate,
   onClearHistory,
@@ -227,7 +231,14 @@ export function OverviewPanel({
             Security Operations Overview
           </h1>
           <p className="text-sm text-[#A1A1B5]">
-            Live session metrics from URL inspections, phishing & email triage, and Gemini quota optimization.
+            {userName ? `Signed in as ${userName} · ` : ''}
+            Live session metrics from URL inspections, phishing & email triage
+            {totalRegisteredUsers !== null ? (
+              <span className="font-mono tabular-nums text-[#A855F7]">
+                {` · ${totalRegisteredUsers} registered user${totalRegisteredUsers === 1 ? '' : 's'}`}
+              </span>
+            ) : null}
+            .
           </p>
         </div>
 
